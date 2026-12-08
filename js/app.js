@@ -1,20 +1,18 @@
 import * as db from './db.js';
-import { resizeImage, readPromptMetadata, formatBytes, blobToDataURL, dataURLToBlob } from './image.js';
+import { resizeImage, formatBytes, blobToDataURL, dataURLToBlob } from './image.js';
 
 const $ = s => document.querySelector(s);
-const THUMB_EDGE = 400;
+const THUMB_EDGE = 480;
 
 const DEFAULT_SETTINGS = { maxEdge: 1600, quality: 0.85, format: 'image/webp' };
 let settings = { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem('ps-settings') || '{}') };
 
-let entries = [];          // alle Metadaten (inkl. Vorschaubild-Blob)
-let activeTags = new Set();
-let thumbURLs = new Map(); // id -> objectURL
-let queue = [];            // Upload-Warteschlange
-let current = null;        // Eintrag in der Detailansicht
+let entries = [];
+const thumbURLs = new Map(); // id -> objectURL
+let queue = [];
+let current = null;
 let currentURL = null;
 
-// ---------- Start ----------
 init();
 
 async function init() {
@@ -24,21 +22,12 @@ async function init() {
   bindEvents();
 }
 
-// ---------- Rendern ----------
-function parseTags(s) {
-  return [...new Set(String(s || '').split(',').map(t => t.trim().toLowerCase()).filter(Boolean))];
-}
-
+// ---------- Galerie ----------
 function filtered() {
   const terms = $('#search').value.toLowerCase().split(/\s+/).filter(Boolean);
-  const list = entries.filter(e => {
-    if ([...activeTags].some(t => !e.tags.includes(t))) return false;
-    if (!terms.length) return true;
-    const hay = [e.prompt, e.negativePrompt, e.model, e.notes, e.tags.join(' ')].join(' ').toLowerCase();
-    return terms.every(t => hay.includes(t));
-  });
-  const dir = $('#sort').value === 'old' ? 1 : -1;
-  return list.sort((a, b) => dir * (a.createdAt - b.createdAt));
+  return entries
+    .filter(e => terms.every(t => e.prompt.toLowerCase().includes(t)))
+    .sort((a, b) => b.createdAt - a.createdAt);
 }
 
 function thumbURL(e) {
@@ -48,55 +37,56 @@ function thumbURL(e) {
 
 function render() {
   const list = filtered();
-  const grid = $('#grid');
-  grid.replaceChildren(...list.map(e => {
-    const card = document.createElement('article');
-    card.className = 'card';
-    card.dataset.id = e.id;
+  $('#grid').replaceChildren(...list.map(e => {
+    const tile = document.createElement('article');
+    tile.className = 'tile';
+    tile.dataset.id = e.id;
+    tile.title = e.prompt ? 'Klicken zum Kopieren:\n' + e.prompt : '(kein Prompt)';
     const img = document.createElement('img');
     img.loading = 'lazy';
+    img.decoding = 'async';
     img.src = thumbURL(e);
     img.alt = e.prompt.slice(0, 120);
+    const edit = document.createElement('button');
+    edit.className = 'edit';
+    edit.type = 'button';
+    edit.textContent = '✎';
+    edit.setAttribute('aria-label', 'Bearbeiten');
     const cap = document.createElement('div');
     cap.className = 'cap';
     cap.textContent = e.prompt || '(kein Prompt)';
-    card.append(img, cap);
-    return card;
+    tile.append(img, edit, cap);
+    return tile;
   }));
   $('#empty').hidden = entries.length > 0;
-  $('#status').textContent = entries.length
-    ? `${list.length} von ${entries.length} Bildern`
-    : '';
-  renderTags();
-  renderModels();
+  $('#status').textContent = entries.length > 0 && list.length !== entries.length
+    ? `${list.length} von ${entries.length} Bildern` : '';
 }
 
-function renderTags() {
-  const counts = new Map();
-  entries.forEach(e => e.tags.forEach(t => counts.set(t, (counts.get(t) || 0) + 1)));
-  const tags = [...counts].sort((a, b) => b[1] - a[1]);
-  $('#tagbar').replaceChildren(...tags.map(([t, n]) => {
-    const b = document.createElement('button');
-    b.className = 'tag' + (activeTags.has(t) ? ' active' : '');
-    b.textContent = `${t} (${n})`;
-    b.onclick = () => { activeTags.has(t) ? activeTags.delete(t) : activeTags.add(t); render(); };
-    return b;
-  }));
-}
-
-function renderModels() {
-  const models = [...new Set(entries.map(e => e.model).filter(Boolean))].sort();
-  $('#models').replaceChildren(...models.map(m => Object.assign(document.createElement('option'), { value: m })));
+async function copyPrompt(tile) {
+  const entry = entries.find(e => e.id === tile.dataset.id);
+  if (!entry?.prompt) return toast('Kein Prompt hinterlegt');
+  try {
+    await navigator.clipboard.writeText(entry.prompt);
+  } catch {
+    // Fallback für Browser ohne Clipboard-API
+    const ta = Object.assign(document.createElement('textarea'), { value: entry.prompt });
+    document.body.append(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+  tile.classList.remove('copied');
+  void tile.offsetWidth; // Animation neu starten
+  tile.classList.add('copied');
+  toast('Prompt kopiert ✓');
 }
 
 // ---------- Upload ----------
-async function addFiles(files) {
+function addFiles(files) {
   const images = [...files].filter(f => f.type.startsWith('image/'));
   if (!images.length) return;
-  for (const file of images) {
-    const meta = await readPromptMetadata(file);
-    queue.push({ file, url: URL.createObjectURL(file), meta });
-  }
+  images.forEach(file => queue.push({ file, url: URL.createObjectURL(file), prompt: '' }));
   renderQueue();
   const dlg = $('#dlg-upload');
   if (!dlg.open) dlg.showModal();
@@ -110,50 +100,43 @@ function renderQueue() {
       <img alt="">
       <div>
         <button type="button" class="rm">Entfernen</button>
-        <label>Prompt<textarea rows="4" data-field="prompt" placeholder="Prompt einfügen …"></textarea></label>
-        <label>Negativer Prompt (optional)<textarea rows="1" data-field="negativePrompt"></textarea></label>
+        <label>Eigener Prompt (optional)<textarea rows="3"></textarea></label>
         <div class="meta"></div>
       </div>`;
     row.querySelector('img').src = q.url;
-    const p = row.querySelector('[data-field=prompt]');
-    const n = row.querySelector('[data-field=negativePrompt]');
-    p.value = q.prompt ?? q.meta?.prompt ?? '';
-    n.value = q.negativePrompt ?? q.meta?.negativePrompt ?? '';
-    p.oninput = () => (q.prompt = p.value);
-    n.oninput = () => (q.negativePrompt = n.value);
-    row.querySelector('.meta').textContent =
-      `${q.file.name} · ${formatBytes(q.file.size)}` + (q.meta ? ' · Prompt aus Metadaten gelesen ✓' : '');
+    const ta = row.querySelector('textarea');
+    ta.value = q.prompt;
+    ta.oninput = () => (q.prompt = ta.value);
+    row.querySelector('.meta').textContent = `${q.file.name} · ${formatBytes(q.file.size)}`;
     row.querySelector('.rm').onclick = () => {
       URL.revokeObjectURL(q.url);
       queue.splice(i, 1);
-      queue.length ? renderQueue() : $('#dlg-upload').close('cancel');
+      queue.length ? renderQueue() : $('#dlg-upload').close();
     };
     return row;
   }));
 }
 
-async function saveQueue() {
+async function saveQueue(ev) {
+  ev.preventDefault();
   const form = $('#form-upload');
-  const sharedModel = form.model.value.trim();
-  const sharedTags = parseTags(form.tags.value);
+  const shared = form.shared.value.trim();
   const btn = $('#btn-save-upload');
   btn.disabled = true;
   let before = 0, after = 0;
+  const count = queue.length;
   try {
-    for (let i = 0; i < queue.length; i++) {
+    const now = Date.now();
+    for (let i = 0; i < count; i++) {
       const q = queue[i];
-      btn.textContent = `Verarbeite ${i + 1}/${queue.length} …`;
+      btn.textContent = `Verarbeite ${i + 1}/${count} …`;
       const full = await resizeImage(q.file, settings);
       const thumb = await resizeImage(q.file, { maxEdge: THUMB_EDGE, quality: 0.8, format: settings.format });
       const entry = {
         id: crypto.randomUUID(),
-        prompt: (q.prompt ?? q.meta?.prompt ?? '').trim(),
-        negativePrompt: (q.negativePrompt ?? q.meta?.negativePrompt ?? '').trim(),
-        model: sharedModel || q.meta?.model || '',
-        tags: sharedTags,
-        notes: q.meta?.notes || '',
+        prompt: q.prompt.trim() || shared,
         fileName: q.file.name,
-        createdAt: Date.now() + i, // Reihenfolge beibehalten
+        createdAt: now + (count - i), // erstes Bild der Auswahl steht oben
         width: full.width,
         height: full.height,
         originalSize: q.file.size,
@@ -165,12 +148,10 @@ async function saveQueue() {
       before += q.file.size;
       after += full.blob.size;
     }
-    const count = queue.length;
-    clearQueue();
     form.reset();
     $('#dlg-upload').close();
     render();
-    flash(`${count} Bild(er) gespeichert – ${formatBytes(before)} → ${formatBytes(after)}`);
+    toast(`${count} Bild(er) gespeichert · ${formatBytes(before)} → ${formatBytes(after)}`, 3500);
   } catch (err) {
     console.error(err);
     alert('Fehler beim Speichern: ' + err.message);
@@ -185,25 +166,19 @@ function clearQueue() {
   queue = [];
 }
 
-// ---------- Detailansicht ----------
+// ---------- Bearbeiten ----------
 async function openDetail(id) {
   current = entries.find(e => e.id === id);
   if (!current) return;
-  const f = $('#form-detail');
-  f.prompt.value = current.prompt;
-  f.negativePrompt.value = current.negativePrompt;
-  f.model.value = current.model;
-  f.tags.value = current.tags.join(', ');
-  f.notes.value = current.notes;
+  $('#form-detail').prompt.value = current.prompt;
   $('#detail-info').textContent =
     `${current.width}×${current.height} · ${formatBytes(current.size)} (Original ${formatBytes(current.originalSize)}) · ` +
     new Date(current.createdAt).toLocaleString('de-DE');
   const img = $('#detail-img');
-  img.src = thumbURL(current); // sofort Vorschau zeigen
+  img.src = thumbURL(current);
   $('#dlg-detail').showModal();
-  const blob = await db.getImage(current.id);
+  const blob = await db.getImage(id);
   if (blob && current?.id === id) {
-    if (currentURL) URL.revokeObjectURL(currentURL);
     currentURL = URL.createObjectURL(blob);
     img.src = currentURL;
   }
@@ -211,18 +186,11 @@ async function openDetail(id) {
 
 async function saveDetail(ev) {
   ev.preventDefault();
-  const f = $('#form-detail');
-  Object.assign(current, {
-    prompt: f.prompt.value.trim(),
-    negativePrompt: f.negativePrompt.value.trim(),
-    model: f.model.value.trim(),
-    tags: parseTags(f.tags.value),
-    notes: f.notes.value.trim(),
-  });
+  current.prompt = $('#form-detail').prompt.value.trim();
   await db.putEntry(current);
   $('#dlg-detail').close();
   render();
-  flash('Gespeichert');
+  toast('Gespeichert');
 }
 
 async function deleteCurrent() {
@@ -238,28 +206,28 @@ async function deleteCurrent() {
 async function downloadCurrent() {
   const blob = await db.getImage(current.id);
   const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+  download(blob, (current.fileName || 'bild').replace(/\.[^.]+$/, '') + '.' + ext);
+}
+
+function download(blob, name) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = (current.fileName || 'bild').replace(/\.[^.]+$/, '') + '.' + ext;
+  a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-// ---------- Export / Import ----------
+// ---------- Sicherung ----------
 async function exportAll() {
-  flash('Export wird erstellt …');
+  toast('Export wird erstellt …');
   const out = [];
   for (const e of entries) {
     const { thumb, ...meta } = e;
     out.push({ ...meta, thumb: await blobToDataURL(thumb), image: await blobToDataURL(await db.getImage(e.id)) });
   }
   const blob = new Blob([JSON.stringify({ app: 'prompt-saver', version: 1, entries: out })], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `prompt-saver-backup-${new Date().toISOString().slice(0, 10)}.json`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  flash(`${out.length} Einträge exportiert (${formatBytes(blob.size)})`);
+  download(blob, `prompt-saver-backup-${new Date().toISOString().slice(0, 10)}.json`);
+  toast(`${out.length} Einträge exportiert (${formatBytes(blob.size)})`, 3500);
 }
 
 async function importFile(file) {
@@ -271,13 +239,13 @@ async function importFile(file) {
     for (const raw of data.entries) {
       if (known.has(raw.id)) continue;
       const { image, thumb, ...meta } = raw;
-      const entry = { ...meta, tags: meta.tags || [], thumb: await dataURLToBlob(thumb) };
+      const entry = { ...meta, prompt: meta.prompt || '', thumb: await dataURLToBlob(thumb) };
       await db.putEntry(entry, await dataURLToBlob(image));
       entries.push(entry);
       n++;
     }
     render();
-    flash(`${n} neue Einträge importiert`);
+    toast(`${n} neue Einträge importiert`, 3500);
   } catch (err) {
     alert('Import fehlgeschlagen: ' + err.message);
   }
@@ -288,50 +256,51 @@ async function openMenu() {
   const f = $('#form-settings');
   f.maxEdge.value = settings.maxEdge;
   f.quality.value = settings.quality;
-  f.format.value = settings.format;
   const est = await navigator.storage?.estimate?.();
   $('#storage-info').textContent = est
-    ? `Belegter Speicher: ${formatBytes(est.usage)} von ca. ${formatBytes(est.quota)} verfügbar`
+    ? `${entries.length} Bilder · belegt: ${formatBytes(est.usage)} von ca. ${formatBytes(est.quota)}`
     : '';
   $('#dlg-menu').showModal();
 }
 
-function saveSettings() {
+function saveSettings(ev) {
+  ev.preventDefault();
   const f = $('#form-settings');
   settings = {
+    ...settings,
     maxEdge: Math.min(8192, Math.max(256, parseInt(f.maxEdge.value, 10) || DEFAULT_SETTINGS.maxEdge)),
     quality: Math.min(1, Math.max(0.5, parseFloat(f.quality.value) || DEFAULT_SETTINGS.quality)),
-    format: f.format.value,
   };
   localStorage.setItem('ps-settings', JSON.stringify(settings));
-  flash('Einstellungen gespeichert');
+  $('#dlg-menu').close();
+  toast('Einstellungen gespeichert');
 }
 
 // ---------- Hilfen ----------
-let flashTimer;
-function flash(msg) {
-  const el = $('#status');
+let toastTimer;
+function toast(msg, ms = 1500) {
+  const el = $('#toast');
   el.textContent = msg;
-  clearTimeout(flashTimer);
-  flashTimer = setTimeout(render, 4000);
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.hidden = true), ms);
 }
 
 function bindEvents() {
   $('#search').addEventListener('input', render);
-  $('#sort').addEventListener('change', render);
   $('#btn-add').onclick = () => $('#file-input').click();
   $('#file-input').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
+
   $('#grid').addEventListener('click', e => {
-    const card = e.target.closest('.card');
-    if (card) openDetail(card.dataset.id);
+    const tile = e.target.closest('.tile');
+    if (!tile) return;
+    if (e.target.closest('.edit')) openDetail(tile.dataset.id);
+    else copyPrompt(tile);
   });
 
+  $('#form-upload').addEventListener('submit', saveQueue);
   $('#btn-cancel-upload').onclick = () => $('#dlg-upload').close();
   $('#dlg-upload').addEventListener('close', clearQueue);
-  $('#btn-close-menu').onclick = () => $('#dlg-menu').close();
-  $('#form-upload').addEventListener('submit', e => {
-    if (e.submitter?.value === 'save') { e.preventDefault(); saveQueue(); }
-  });
 
   $('#form-detail').addEventListener('submit', saveDetail);
   $('#btn-close').onclick = () => $('#dlg-detail').close();
@@ -342,17 +311,10 @@ function bindEvents() {
     currentURL = null;
     current = null;
   });
-  document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
-    await navigator.clipboard.writeText($('#form-detail')[b.dataset.copy].value);
-    const old = b.textContent;
-    b.textContent = 'Kopiert ✓';
-    setTimeout(() => (b.textContent = old), 1200);
-  });
 
   $('#btn-menu').onclick = openMenu;
-  $('#form-settings').addEventListener('submit', e => {
-    if (e.submitter?.value === 'save') saveSettings();
-  });
+  $('#form-settings').addEventListener('submit', saveSettings);
+  $('#btn-close-menu').onclick = () => $('#dlg-menu').close();
   $('#btn-export').onclick = exportAll;
   $('#btn-import').onclick = () => $('#import-input').click();
   $('#import-input').onchange = e => { if (e.target.files[0]) importFile(e.target.files[0]); e.target.value = ''; };
