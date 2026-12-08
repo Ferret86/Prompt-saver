@@ -26,6 +26,23 @@
   <div id="dropzone" class="dropzone" hidden>Bilder loslassen zum Hinzufügen</div>
   <div id="toast" class="toast" hidden></div>
 
+  <!-- Login (nur Online-Modus) -->
+  <dialog id="dlg-login" class="dlg">
+    <form id="form-login">
+      <h2>Anmelden</h2>
+      <label>E-Mail
+        <input name="email" type="email" autocomplete="username" required>
+      </label>
+      <label>Passwort
+        <input name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <p id="login-error" class="error"></p>
+      <div class="actions">
+        <button type="submit" class="primary">Anmelden</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Upload -->
   <dialog id="dlg-upload" class="dlg wide">
     <form id="form-upload">
@@ -78,6 +95,7 @@
         <input id="import-input" type="file" accept="application/json,.json" hidden>
       </div>
       <div class="actions">
+        <button type="button" id="btn-logout" class="danger" hidden>Abmelden</button>
         <button type="button" id="btn-close-menu">Schließen</button>
         <button type="submit" class="primary">Speichern</button>
       </div>

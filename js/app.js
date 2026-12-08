@@ -1,5 +1,6 @@
-import * as db from './db.js';
+import { createLocalStore, createCloudStore } from './store.js';
 import { resizeImage, formatBytes, blobToDataURL, dataURLToBlob } from './image.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../config.js';
 
 const $ = s => document.querySelector(s);
 const THUMB_EDGE = 480;
@@ -7,8 +8,9 @@ const THUMB_EDGE = 480;
 const DEFAULT_SETTINGS = { maxEdge: 1600, quality: 0.85, format: 'image/webp' };
 let settings = { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem('ps-settings') || '{}') };
 
+let store;
 let entries = [];
-const thumbURLs = new Map(); // id -> objectURL
+let signedAt = 0; // wann die Online-Vorschaulinks erstellt wurden
 let queue = [];
 let current = null;
 let currentURL = null;
@@ -16,10 +18,55 @@ let currentURL = null;
 init();
 
 async function init() {
-  navigator.storage?.persist?.(); // Browser bitten, die Daten nicht automatisch zu löschen
-  entries = await db.allEntries();
-  render();
   bindEvents();
+  if (SUPABASE_URL && SUPABASE_ANON_KEY) {
+    store = await createCloudStore(SUPABASE_URL, SUPABASE_ANON_KEY);
+    if (!(await store.session())) return $('#dlg-login').showModal();
+  } else {
+    store = createLocalStore();
+    navigator.storage?.persist?.(); // Browser bitten, die Daten nicht automatisch zu löschen
+  }
+  await load();
+}
+
+async function load() {
+  $('#status').textContent = 'Lade …';
+  try {
+    entries = await store.list();
+    signedAt = Date.now();
+  } catch (err) {
+    console.error(err);
+    $('#status').textContent = 'Fehler beim Laden: ' + err.message;
+    return;
+  }
+  render();
+}
+
+async function login(ev) {
+  ev.preventDefault();
+  const f = $('#form-login');
+  const btn = f.querySelector('[type=submit]');
+  btn.disabled = true;
+  $('#login-error').textContent = '';
+  try {
+    await store.signIn(f.email.value.trim(), f.password.value);
+    f.reset();
+    $('#dlg-login').close();
+    await load();
+  } catch (err) {
+    $('#login-error').textContent = err.message === 'Invalid login credentials'
+      ? 'E-Mail oder Passwort falsch.' : err.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// Online-Vorschaulinks laufen nach 24 h ab -> bei Bedarf erneuern
+async function refreshIfStale() {
+  if (store?.mode !== 'cloud' || Date.now() - signedAt < 12 * 3600e3) return;
+  signedAt = Date.now();
+  await store.refreshThumbs(entries);
+  render();
 }
 
 // ---------- Galerie ----------
@@ -28,11 +75,6 @@ function filtered() {
   return entries
     .filter(e => terms.every(t => e.prompt.toLowerCase().includes(t)))
     .sort((a, b) => b.createdAt - a.createdAt);
-}
-
-function thumbURL(e) {
-  if (!thumbURLs.has(e.id)) thumbURLs.set(e.id, URL.createObjectURL(e.thumb));
-  return thumbURLs.get(e.id);
 }
 
 function render() {
@@ -45,7 +87,7 @@ function render() {
     const img = document.createElement('img');
     img.loading = 'lazy';
     img.decoding = 'async';
-    img.src = thumbURL(e);
+    img.src = e.thumbUrl;
     img.alt = e.prompt.slice(0, 120);
     const edit = document.createElement('button');
     edit.className = 'edit';
@@ -84,6 +126,7 @@ async function copyPrompt(tile) {
 
 // ---------- Upload ----------
 function addFiles(files) {
+  if (!store || $('#dlg-login').open) return;
   const images = [...files].filter(f => f.type.startsWith('image/'));
   if (!images.length) return;
   images.forEach(file => queue.push({ file, url: URL.createObjectURL(file), prompt: '' }));
@@ -132,8 +175,7 @@ async function saveQueue(ev) {
       btn.textContent = `Verarbeite ${i + 1}/${count} …`;
       const full = await resizeImage(q.file, settings);
       const thumb = await resizeImage(q.file, { maxEdge: THUMB_EDGE, quality: 0.8, format: settings.format });
-      const entry = {
-        id: crypto.randomUUID(),
+      const entry = await store.add({
         prompt: q.prompt.trim() || shared,
         fileName: q.file.name,
         createdAt: now + (count - i), // erstes Bild der Auswahl steht oben
@@ -141,10 +183,9 @@ async function saveQueue(ev) {
         height: full.height,
         originalSize: q.file.size,
         size: full.blob.size,
-        thumb: thumb.blob,
-      };
-      await db.putEntry(entry, full.blob);
+      }, full.blob, thumb.blob);
       entries.push(entry);
+      render();
       before += q.file.size;
       after += full.blob.size;
     }
@@ -175,9 +216,9 @@ async function openDetail(id) {
     `${current.width}×${current.height} · ${formatBytes(current.size)} (Original ${formatBytes(current.originalSize)}) · ` +
     new Date(current.createdAt).toLocaleString('de-DE');
   const img = $('#detail-img');
-  img.src = thumbURL(current);
+  img.src = current.thumbUrl;
   $('#dlg-detail').showModal();
-  const blob = await db.getImage(id);
+  const blob = await store.getImage(current).catch(() => null);
   if (blob && current?.id === id) {
     currentURL = URL.createObjectURL(blob);
     img.src = currentURL;
@@ -187,7 +228,7 @@ async function openDetail(id) {
 async function saveDetail(ev) {
   ev.preventDefault();
   current.prompt = $('#form-detail').prompt.value.trim();
-  await db.putEntry(current);
+  await store.update(current);
   $('#dlg-detail').close();
   render();
   toast('Gespeichert');
@@ -195,16 +236,14 @@ async function saveDetail(ev) {
 
 async function deleteCurrent() {
   if (!confirm('Dieses Bild wirklich löschen?')) return;
-  await db.deleteEntry(current.id);
-  URL.revokeObjectURL(thumbURLs.get(current.id));
-  thumbURLs.delete(current.id);
+  await store.remove(current);
   entries = entries.filter(e => e.id !== current.id);
   $('#dlg-detail').close();
   render();
 }
 
 async function downloadCurrent() {
-  const blob = await db.getImage(current.id);
+  const blob = await store.getImage(current);
   const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
   download(blob, (current.fileName || 'bild').replace(/\.[^.]+$/, '') + '.' + ext);
 }
@@ -222,8 +261,13 @@ async function exportAll() {
   toast('Export wird erstellt …');
   const out = [];
   for (const e of entries) {
-    const { thumb, ...meta } = e;
-    out.push({ ...meta, thumb: await blobToDataURL(thumb), image: await blobToDataURL(await db.getImage(e.id)) });
+    const thumb = await (await fetch(e.thumbUrl)).blob();
+    const image = await store.getImage(e);
+    out.push({
+      id: e.id, prompt: e.prompt, fileName: e.fileName, createdAt: e.createdAt,
+      width: e.width, height: e.height, size: e.size, originalSize: e.originalSize,
+      thumb: await blobToDataURL(thumb), image: await blobToDataURL(image),
+    });
   }
   const blob = new Blob([JSON.stringify({ app: 'prompt-saver', version: 1, entries: out })], { type: 'application/json' });
   download(blob, `prompt-saver-backup-${new Date().toISOString().slice(0, 10)}.json`);
@@ -239,8 +283,8 @@ async function importFile(file) {
     for (const raw of data.entries) {
       if (known.has(raw.id)) continue;
       const { image, thumb, ...meta } = raw;
-      const entry = { ...meta, prompt: meta.prompt || '', thumb: await dataURLToBlob(thumb) };
-      await db.putEntry(entry, await dataURLToBlob(image));
+      const entry = await store.add({ ...meta, prompt: meta.prompt || '' },
+        await dataURLToBlob(image), await dataURLToBlob(thumb));
       entries.push(entry);
       n++;
     }
@@ -256,10 +300,16 @@ async function openMenu() {
   const f = $('#form-settings');
   f.maxEdge.value = settings.maxEdge;
   f.quality.value = settings.quality;
-  const est = await navigator.storage?.estimate?.();
-  $('#storage-info').textContent = est
-    ? `${entries.length} Bilder · belegt: ${formatBytes(est.usage)} von ca. ${formatBytes(est.quota)}`
-    : '';
+  const total = entries.reduce((n, e) => n + (e.size || 0), 0);
+  if (store.mode === 'cloud') {
+    const session = await store.session();
+    $('#storage-info').textContent =
+      `Online gespeichert · angemeldet als ${session?.user.email} · ${entries.length} Bilder (${formatBytes(total)})`;
+  } else {
+    $('#storage-info').textContent =
+      `Nur lokal in diesem Browser gespeichert · ${entries.length} Bilder (${formatBytes(total)})`;
+  }
+  $('#btn-logout').hidden = store.mode !== 'cloud';
   $('#dlg-menu').showModal();
 }
 
@@ -288,7 +338,11 @@ function toast(msg, ms = 1500) {
 
 function bindEvents() {
   $('#search').addEventListener('input', render);
-  $('#btn-add').onclick = () => $('#file-input').click();
+  $('#form-login').addEventListener('submit', login);
+  $('#dlg-login').addEventListener('cancel', e => e.preventDefault()); // ohne Login geht es nicht weiter
+  $('#btn-logout').onclick = async () => { await store.signOut(); location.reload(); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshIfStale(); });
+  $('#btn-add').onclick = () => store && $('#file-input').click();
   $('#file-input').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
 
   $('#grid').addEventListener('click', e => {
