@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prompt Saver</title>
+  <style>
+:root {
+  --bg: #121316;
+  --panel: #1c1e23;
+  --line: #2c2f36;
+  --text: #e8e9ec;
+  --muted: #9a9ea8;
+  --accent: #7c9cff;
+  --danger: #ff6b6b;
+  --radius: 10px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+button:hover { border-color: var(--muted); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #0b0d12; font-weight: 600; }
+button.danger { color: var(--danger); }
+input, select, textarea {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+textarea { resize: vertical; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+label > input, label > textarea, label > select { margin-top: 4px; color: var(--text); font-size: 15px; }
+
+.topbar {
+  position: sticky; top: 0; z-index: 5;
+  display: flex; gap: 10px; align-items: center;
+  padding: 12px 16px;
+  background: rgba(18, 19, 22, .92);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--line);
+}
+.topbar h1 { font-size: 18px; margin: 0 8px 0 0; white-space: nowrap; }
+.topbar #search { flex: 1; min-width: 120px; }
+.status { margin: 6px 16px 0; color: var(--muted); font-size: 13px; min-height: 1em; }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+  padding: 8px 16px 40px;
+}
+.tile {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: var(--radius);
+  overflow: hidden;
+  cursor: copy;
+  background: #000;
+  outline: 2px solid transparent;
+  transition: outline-color .15s, transform .15s;
+}
+.tile:hover { outline-color: var(--muted); }
+.tile:active { transform: scale(.98); }
+.tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tile .cap {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  padding: 24px 10px 8px;
+  font-size: 12px; line-height: 1.35;
+  background: linear-gradient(transparent, rgba(0, 0, 0, .85));
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  opacity: 0; transition: opacity .15s;
+}
+.tile:hover .cap { opacity: 1; }
+.tile .edit {
+  position: absolute; top: 6px; right: 6px;
+  width: 32px; height: 32px; padding: 0;
+  border-radius: 50%; border: none;
+  background: rgba(0, 0, 0, .55); color: #fff; font-size: 15px;
+  opacity: 0; transition: opacity .15s;
+}
+.tile:hover .edit, .tile .edit:focus-visible { opacity: 1; }
+.tile.copied { animation: copied .6s ease; }
+@keyframes copied {
+  0% { outline-color: var(--accent); outline-width: 4px; }
+  100% { outline-color: transparent; outline-width: 2px; }
+}
+@media (hover: none) {
+  .tile .edit { opacity: .85; } /* Handy/Tablet: immer sichtbar */
+}
+
+.toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 60;
+  background: var(--accent); color: #0b0d12; font-weight: 600;
+  padding: 10px 18px; border-radius: 999px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .4);
+}
+.error { color: var(--danger); font-size: 13px; min-height: 1em; margin: 0; }
+.hint { font-size: 12px; opacity: .8; }
+.empty { text-align: center; color: var(--muted); padding: 80px 20px; }
+kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 12px; }
+
+.dropzone {
+  position: fixed; inset: 12px; z-index: 50;
+  border: 3px dashed var(--accent); border-radius: 16px;
+  background: rgba(18, 19, 22, .85);
+  display: grid; place-items: center; font-size: 22px;
+  pointer-events: none;
+}
+
+.dlg {
+  background: var(--panel); color: var(--text);
+  border: 1px solid var(--line); border-radius: 14px;
+  padding: 20px; width: min(480px, 94vw);
+}
+.dlg.wide { width: min(1100px, 96vw); }
+.dlg::backdrop { background: rgba(0, 0, 0, .7); }
+.dlg h2 { font-size: 16px; margin: 0 0 14px; }
+.actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; flex-wrap: wrap; }
+.actions.left { justify-content: flex-start; }
+.info { color: var(--muted); font-size: 13px; }
+
+.queue { display: flex; flex-direction: column; gap: 12px; max-height: 60vh; overflow: auto; }
+.qitem { display: grid; grid-template-columns: 140px 1fr; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); }
+.qitem img { width: 140px; height: 140px; object-fit: cover; border-radius: 6px; background: #000; }
+.qitem .meta { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.qitem .rm { float: right; padding: 2px 8px; font-size: 12px; }
+
+.detail { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; }
+.detail-img { display: grid; place-items: center; background: #000; border-radius: var(--radius); min-height: 300px; }
+.detail-img img { max-width: 100%; max-height: 80vh; object-fit: contain; display: block; }
+
+@media (max-width: 760px) {
+  .topbar { flex-wrap: wrap; }
+  .topbar #search { order: 5; flex-basis: 100%; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; padding: 6px; }
+  .detail { grid-template-columns: 1fr; }
+  .qitem { grid-template-columns: 90px 1fr; }
+  .qitem img { width: 90px; height: 90px; }
+}
+.tile.loading { background: linear-gradient(110deg, #1c1e23 30%, #262931 50%, #1c1e23 70%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+.tile img[src=""] { visibility: hidden; }
+a.btn { display: inline-block; text-decoration: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; color: var(--text); }
+a.btn:hover { border-color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <h1>Prompt Saver</h1>
+    <input id="search" type="search" placeholder="Prompts durchsuchen …" autocomplete="off">
+    <button id="btn-add" class="primary">+ Bilder</button>
+    <button id="btn-menu" aria-label="Einstellungen">⋯</button>
+    <input id="file-input" type="file" accept="image/*" multiple hidden>
+  </header>
+
+  <p id="status" class="status">Lade …</p>
+
+  <main id="grid" class="grid"></main>
+  <div id="empty" class="empty" hidden>
+    <p>Noch keine Bilder.</p>
+    <p>Bilder hierher ziehen, mit <kbd>Strg</kbd>+<kbd>V</kbd> einfügen oder oben auf „+ Bilder“ tippen.</p>
+  </div>
+
+  <div id="dropzone" class="dropzone" hidden>Bilder loslassen zum Hinzufügen</div>
+  <div id="toast" class="toast" hidden></div>
+
+  <!-- Upload -->
+  <dialog id="dlg-upload" class="dlg wide">
+    <form id="form-upload">
+      <h2>Neue Bilder</h2>
+      <label>Prompt für alle Bilder <span class="hint">(wird genutzt, wenn bei einem Bild nichts eingetragen ist)</span>
+        <textarea name="shared" rows="3" placeholder="Seedream-Prompt einfügen …"></textarea>
+      </label>
+      <div id="queue" class="queue"></div>
+      <div class="actions">
+        <button type="button" id="btn-cancel-upload">Abbrechen</button>
+        <button type="submit" id="btn-save-upload" class="primary">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Bearbeiten -->
+  <dialog id="dlg-detail" class="dlg wide">
+    <form id="form-detail" class="detail">
+      <div class="detail-img"><img id="detail-img" alt=""></div>
+      <div class="detail-meta">
+        <label>Prompt
+          <textarea name="prompt" rows="10"></textarea>
+        </label>
+        <p id="detail-info" class="info"></p>
+        <div class="actions">
+          <button type="button" id="btn-delete" class="danger">Löschen</button>
+          <a id="btn-drive" class="btn" target="_blank" rel="noopener">In Drive öffnen</a>
+          <button type="button" id="btn-close">Schließen</button>
+          <button type="submit" class="primary">Speichern</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Einstellungen -->
+  <dialog id="dlg-menu" class="dlg">
+    <form id="form-settings">
+      <h2>Bildverkleinerung</h2>
+      <label>Maximale Kantenlänge (px)
+        <input name="maxEdge" type="number" min="256" max="8192" step="64">
+      </label>
+      <label>Qualität (0.5 – 1.0)
+        <input name="quality" type="number" min="0.5" max="1" step="0.01">
+      </label>
+      <p id="storage-info" class="info"></p>
+      <h2>Google</h2>
+      <div class="actions left">
+        <a id="link-sheet" class="btn" target="_blank" rel="noopener">Tabelle öffnen</a>
+        <a id="link-folder" class="btn" target="_blank" rel="noopener">Bilder-Ordner öffnen</a>
+        <button type="button" id="btn-reload">Neu laden</button>
+      </div>
+      <div class="actions">
+        <button type="button" id="btn-close-menu">Schließen</button>
+        <button type="submit" class="primary">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+  'use strict';
+  const $ = s => document.querySelector(s);
+  const THUMB_EDGE = 400;
+  const DEFAULT_SETTINGS = { maxEdge: 1600, quality: 0.85, format: 'image/webp' };
+  let settings = Object.assign({}, DEFAULT_SETTINGS, safeJSON(localStorage.getItem('ps-settings')));
+
+  let entries = [];
+  let queue = [];
+  let current = null;
+  let info = null;
+
+  // ---------- Server-Aufrufe ----------
+  function api(fn, ...args) {
+    return new Promise((resolve, reject) => {
+      google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[fn](...args);
+    });
+  }
+
+  // ---------- Vorschau-Cache im Browser (Vorschaubilder ändern sich nie) ----------
+  const cache = (() => {
+    let dbp;
+    const open = () => dbp || (dbp = new Promise((res, rej) => {
+      const r = indexedDB.open('prompt-saver-cache', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('thumbs');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    }));
+    return {
+      async getMany(ids) {
+        try {
+          const db = await open();
+          const store = db.transaction('thumbs').objectStore('thumbs');
+          return await Promise.all(ids.map(id => new Promise(res => {
+            const r = store.get(id);
+            r.onsuccess = () => res(r.result || null);
+            r.onerror = () => res(null);
+          })));
+        } catch { return ids.map(() => null); }
+      },
+      async put(id, url) {
+        try {
+          const db = await open();
+          db.transaction('thumbs', 'readwrite').objectStore('thumbs').put(url, id);
+        } catch { /* Cache ist optional */ }
+      },
+    };
+  })();
+
+  const thumbs = new Map(); // thumbId -> data-URL (im Speicher)
+  const pending = new Set();
+  let loading = 0;
+
+  // Kacheln laden ihr Vorschaubild erst, wenn sie ins Bild scrollen
+  const observer = new IntersectionObserver(items => {
+    items.forEach(it => {
+      if (!it.isIntersecting) return;
+      observer.unobserve(it.target);
+      const id = it.target.dataset.thumb;
+      if (!thumbs.has(id)) pending.add(id);
+    });
+    pumpThumbs();
+  }, { rootMargin: '600px' });
+
+  async function pumpThumbs() {
+    while (loading < 4 && pending.size) {
+      const batch = [...pending].slice(0, 12);
+      batch.forEach(id => pending.delete(id));
+      loading++;
+      loadThumbBatch(batch).finally(() => { loading--; pumpThumbs(); });
+    }
+  }
+
+  async function loadThumbBatch(ids) {
+    const cached = await cache.getMany(ids);
+    const missing = [];
+    ids.forEach((id, i) => (cached[i] ? showThumb(id, cached[i]) : missing.push(id)));
+    if (!missing.length) return;
+    try {
+      const res = await api('getThumbs', missing);
+      Object.entries(res).forEach(([id, url]) => {
+        if (!url) return;
+        showThumb(id, url);
+        cache.put(id, url);
+      });
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  function showThumb(id, url) {
+    thumbs.set(id, url);
+    document.querySelectorAll(`.tile[data-thumb="${CSS.escape(id)}"]`).forEach(tile => {
+      tile.querySelector('img').src = url;
+      tile.classList.remove('loading');
+    });
+  }
+
+  // ---------- Start ----------
+  init();
+
+  async function init() {
+    bindEvents();
+    await load();
+    api('getInfo').then(i => { info = i; }).catch(() => {});
+  }
+
+  async function load() {
+    $('#status').textContent = 'Lade …';
+    try {
+      entries = await api('listEntries');
+    } catch (err) {
+      $('#status').textContent = 'Fehler beim Laden: ' + (err.message || err);
+      return;
+    }
+    render();
+  }
+
+  // ---------- Galerie ----------
+  function filtered() {
+    const terms = $('#search').value.toLowerCase().split(/\s+/).filter(Boolean);
+    return entries
+      .filter(e => terms.every(t => e.prompt.toLowerCase().includes(t)))
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  function render() {
+    const list = filtered();
+    observer.disconnect();
+    $('#grid').replaceChildren(...list.map(e => {
+      const tile = document.createElement('article');
+      tile.className = 'tile';
+      tile.dataset.id = e.id;
+      tile.dataset.thumb = e.thumbId;
+      tile.title = e.prompt ? 'Klicken zum Kopieren:\n' + e.prompt : '(kein Prompt)';
+      const img = document.createElement('img');
+      img.alt = e.prompt.slice(0, 120);
+      img.src = thumbs.get(e.thumbId) || '';
+      if (!thumbs.has(e.thumbId)) {
+        tile.classList.add('loading');
+        observer.observe(tile);
+      }
+      const edit = document.createElement('button');
+      edit.className = 'edit';
+      edit.type = 'button';
+      edit.textContent = '✎';
+      edit.setAttribute('aria-label', 'Bearbeiten');
+      const cap = document.createElement('div');
+      cap.className = 'cap';
+      cap.textContent = e.prompt || '(kein Prompt)';
+      tile.append(img, edit, cap);
+      return tile;
+    }));
+    $('#empty').hidden = entries.length > 0;
+    $('#status').textContent = entries.length > 0 && list.length !== entries.length
+      ? `${list.length} von ${entries.length} Bildern` : '';
+  }
+
+  function copyText(text) {
+    // In Apps-Script-Web-Apps ist die Clipboard-API oft gesperrt -> zuerst der klassische Weg
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+    document.body.append(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    ta.remove();
+    if (ok) return Promise.resolve();
+    return navigator.clipboard.writeText(text);
+  }
+
+  async function copyPrompt(tile) {
+    const entry = entries.find(e => e.id === tile.dataset.id);
+    if (!entry || !entry.prompt) return toast('Kein Prompt hinterlegt');
+    try {
+      await copyText(entry.prompt);
+    } catch {
+      return toast('Kopieren nicht möglich – bitte über ✎ markieren');
+    }
+    tile.classList.remove('copied');
+    void tile.offsetWidth;
+    tile.classList.add('copied');
+    toast('Prompt kopiert ✓');
+  }
+
+  // ---------- Verkleinern ----------
+  async function resizeImage(file, { maxEdge, quality, format }) {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
+    const tw = Math.max(1, Math.round(bitmap.width * scale));
+    const th = Math.max(1, Math.round(bitmap.height * scale));
+    let source = bitmap, w = bitmap.width, h = bitmap.height;
+    while (w / 2 >= tw && h / 2 >= th) { // schrittweise halbieren = schärfer
+      w = Math.round(w / 2); h = Math.round(h / 2);
+      source = draw(source, w, h);
+    }
+    const canvas = draw(source, tw, th);
+    if (bitmap.close) bitmap.close();
+    let blob = await toBlob(canvas, format, quality);
+    if (blob.type !== format) blob = await toBlob(canvas, 'image/jpeg', quality); // alte Safari ohne WebP
+    return { blob, width: tw, height: th };
+  }
+  function draw(src, w, h) {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(src, 0, 0, w, h);
+    return c;
+  }
+  function toBlob(c, type, q) {
+    return new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('Bild konnte nicht kodiert werden'))), type, q));
+  }
+  function blobToDataURL(blob) {
+    return new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(r.result);
+      r.onerror = () => rej(r.error);
+      r.readAsDataURL(blob);
+    });
+  }
+
+  // ---------- Upload ----------
+  function addFiles(files) {
+    const images = [...files].filter(f => f.type.startsWith('image/'));
+    if (!images.length) return;
+    images.forEach(file => queue.push({ file, url: URL.createObjectURL(file), prompt: '' }));
+    renderQueue();
+    if (!$('#dlg-upload').open) $('#dlg-upload').showModal();
+  }
+
+  function renderQueue() {
+    $('#queue').replaceChildren(...queue.map((q, i) => {
+      const row = document.createElement('div');
+      row.className = 'qitem';
+      row.innerHTML = `
+        <img alt="">
+        <div>
+          <button type="button" class="rm">Entfernen</button>
+          <label>Eigener Prompt (optional)<textarea rows="3"></textarea></label>
+          <div class="meta"></div>
+        </div>`;
+      row.querySelector('img').src = q.url;
+      const ta = row.querySelector('textarea');
+      ta.value = q.prompt;
+      ta.oninput = () => (q.prompt = ta.value);
+      row.querySelector('.meta').textContent = `${q.file.name} · ${formatBytes(q.file.size)}`;
+      row.querySelector('.rm').onclick = () => {
+        URL.revokeObjectURL(q.url);
+        queue.splice(i, 1);
+        queue.length ? renderQueue() : $('#dlg-upload').close();
+      };
+      return row;
+    }));
+  }
+
+  async function saveQueue(ev) {
+    ev.preventDefault();
+    const form = $('#form-upload');
+    const shared = form.shared.value.trim();
+    const btn = $('#btn-save-upload');
+    btn.disabled = true;
+    const count = queue.length;
+    let before = 0, after = 0, done = 0;
+    try {
+      const now = Date.now();
+      for (let i = 0; i < count; i++) {
+        const q = queue[i];
+        btn.textContent = `Lade hoch ${i + 1}/${count} …`;
+        const full = await resizeImage(q.file, settings);
+        const thumb = await resizeImage(q.file, { maxEdge: THUMB_EDGE, quality: 0.8, format: settings.format });
+        const fullURL = await blobToDataURL(full.blob);
+        const thumbURL = await blobToDataURL(thumb.blob);
+        const entry = await api('saveEntry', {
+          prompt: q.prompt.trim() || shared,
+          fileName: q.file.name,
+          createdAt: now + (count - i), // erstes Bild der Auswahl steht oben
+          width: full.width,
+          height: full.height,
+          originalSize: q.file.size,
+          image: { mime: full.blob.type, data: fullURL.split(',')[1] },
+          thumb: { mime: thumb.blob.type, data: thumbURL.split(',')[1] },
+        });
+        thumbs.set(entry.thumbId, thumbURL);
+        cache.put(entry.thumbId, thumbURL);
+        entries.push(entry);
+        render();
+        before += q.file.size;
+        after += full.blob.size;
+        done++;
+      }
+      form.reset();
+      $('#dlg-upload').close();
+      toast(`${count} Bild(er) gespeichert · ${formatBytes(before)} → ${formatBytes(after)}`, 3500);
+    } catch (err) {
+      console.error(err);
+      // Bereits gespeicherte aus der Warteschlange nehmen, damit nichts doppelt hochgeladen wird
+      queue.splice(0, done).forEach(q => URL.revokeObjectURL(q.url));
+      renderQueue();
+      alert('Fehler beim Speichern: ' + (err.message || err));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Speichern';
+    }
+  }
+
+  function clearQueue() {
+    queue.forEach(q => URL.revokeObjectURL(q.url));
+    queue = [];
+  }
+
+  // ---------- Bearbeiten ----------
+  async function openDetail(id) {
+    current = entries.find(e => e.id === id);
+    if (!current) return;
+    const entry = current;
+    $('#form-detail').prompt.value = entry.prompt;
+    $('#detail-info').textContent =
+      `${entry.width}×${entry.height} · ${formatBytes(entry.size)} (Original ${formatBytes(entry.originalSize)}) · ` +
+      new Date(entry.createdAt).toLocaleString('de-DE');
+    $('#btn-drive').href = `https://drive.google.com/file/d/${encodeURIComponent(entry.imageId)}/view`;
+    resetDelete();
+    const img = $('#detail-img');
+    img.src = thumbs.get(entry.thumbId) || '';
+    $('#dlg-detail').showModal();
+    try {
+      const url = await api('getImage', entry.imageId);
+      if (current === entry) img.src = url;
+    } catch (err) { console.error(err); }
+  }
+
+  async function saveDetail(ev) {
+    ev.preventDefault();
+    const entry = current;
+    const prompt = $('#form-detail').prompt.value.trim();
+    $('#dlg-detail').close();
+    if (prompt === entry.prompt) return;
+    entry.prompt = prompt;
+    render();
+    try {
+      await api('updatePrompt', entry.id, prompt);
+      toast('Gespeichert');
+    } catch (err) {
+      alert('Speichern fehlgeschlagen: ' + (err.message || err));
+    }
+  }
+
+  // Löschen mit Bestätigung per zweitem Klick (Pop-ups sind in Apps Script eingeschränkt)
+  let deleteArmed = false;
+  function resetDelete() {
+    deleteArmed = false;
+    $('#btn-delete').textContent = 'Löschen';
+  }
+  async function deleteCurrent() {
+    if (!deleteArmed) {
+      deleteArmed = true;
+      $('#btn-delete').textContent = 'Wirklich löschen?';
+      return;
+    }
+    const entry = current;
+    $('#dlg-detail').close();
+    entries = entries.filter(e => e.id !== entry.id);
+    render();
+    try {
+      await api('deleteEntry', entry.id);
+      toast('Gelöscht');
+    } catch (err) {
+      alert('Löschen fehlgeschlagen: ' + (err.message || err));
+      await load();
+    }
+  }
+
+  // ---------- Einstellungen ----------
+  function openMenu() {
+    const f = $('#form-settings');
+    f.maxEdge.value = settings.maxEdge;
+    f.quality.value = settings.quality;
+    const total = entries.reduce((n, e) => n + (e.size || 0), 0);
+    $('#storage-info').textContent = `${entries.length} Bilder · ${formatBytes(total)} in Google Drive`;
+    $('#link-sheet').hidden = $('#link-folder').hidden = !info;
+    if (info) {
+      $('#link-sheet').href = info.sheetUrl;
+      $('#link-folder').href = info.folderUrl;
+    }
+    $('#dlg-menu').showModal();
+  }
+
+  function saveSettings(ev) {
+    ev.preventDefault();
+    const f = $('#form-settings');
+    settings = Object.assign({}, settings, {
+      maxEdge: Math.min(8192, Math.max(256, parseInt(f.maxEdge.value, 10) || DEFAULT_SETTINGS.maxEdge)),
+      quality: Math.min(1, Math.max(0.5, parseFloat(f.quality.value) || DEFAULT_SETTINGS.quality)),
+    });
+    try { localStorage.setItem('ps-settings', JSON.stringify(settings)); } catch { /* egal */ }
+    $('#dlg-menu').close();
+    toast('Einstellungen gespeichert');
+  }
+
+  // ---------- Hilfen ----------
+  function formatBytes(n) {
+    n = n || 0;
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+    return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  }
+  function safeJSON(s) { try { return JSON.parse(s) || {}; } catch { return {}; } }
+
+  let toastTimer;
+  function toast(msg, ms = 1500) {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (el.hidden = true), ms);
+  }
+
+  function bindEvents() {
+    $('#search').addEventListener('input', render);
+    $('#btn-add').onclick = () => $('#file-input').click();
+    $('#file-input').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
+
+    $('#grid').addEventListener('click', e => {
+      const tile = e.target.closest('.tile');
+      if (!tile) return;
+      if (e.target.closest('.edit')) openDetail(tile.dataset.id);
+      else copyPrompt(tile);
+    });
+
+    $('#form-upload').addEventListener('submit', saveQueue);
+    $('#btn-cancel-upload').onclick = () => $('#dlg-upload').close();
+    $('#dlg-upload').addEventListener('close', clearQueue);
+
+    $('#form-detail').addEventListener('submit', saveDetail);
+    $('#btn-close').onclick = () => $('#dlg-detail').close();
+    $('#btn-delete').onclick = deleteCurrent;
+    $('#dlg-detail').addEventListener('close', () => { current = null; $('#detail-img').src = ''; });
+
+    $('#btn-menu').onclick = openMenu;
+    $('#form-settings').addEventListener('submit', saveSettings);
+    $('#btn-close-menu').onclick = () => $('#dlg-menu').close();
+    $('#btn-reload').onclick = () => { $('#dlg-menu').close(); load(); };
+
+    // Drag & Drop
+    let depth = 0;
+    window.addEventListener('dragenter', e => {
+      if (![...e.dataTransfer.types].includes('Files')) return;
+      depth++;
+      $('#dropzone').hidden = false;
+    });
+    window.addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; $('#dropzone').hidden = true; } });
+    window.addEventListener('dragover', e => e.preventDefault());
+    window.addEventListener('drop', e => {
+      e.preventDefault();
+      depth = 0;
+      $('#dropzone').hidden = true;
+      addFiles(e.dataTransfer.files);
+    });
+
+    // Einfügen aus der Zwischenablage (Strg+V)
+    window.addEventListener('paste', e => {
+      const files = [...((e.clipboardData && e.clipboardData.files) || [])].filter(f => f.type.startsWith('image/'));
+      if (files.length) { e.preventDefault(); addFiles(files); }
+    });
+  }
+  </script>
+</body>
+</html>

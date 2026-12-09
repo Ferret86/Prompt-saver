@@ -1,87 +1,81 @@
 # Prompt Saver
 
-Eine kleine Web-App, um KI-generierte Bilder zusammen mit ihren Prompts zu sammeln, zu durchsuchen und wiederzufinden – als Ersatz für eine endlose Google-Sheets-Tabelle.
+Bilder mit ihren Prompts sammeln und schnell wiederfinden, als Ersatz für die endlose Google-Sheets-Liste.
+Läuft komplett in deinem Google-Konto: **kostenlos, privat, ohne zusätzliche Anmeldung**.
+
+- Prompts stehen in einem **Google Sheet** (eine Zeile pro Bild, weiterhin direkt bearbeitbar)
+- Bilder liegen verkleinert in deinem **Google Drive** (Ordner „Prompt Saver Bilder“)
+- Dazu eine Web-App als **Kachel-Galerie**: **Klick auf ein Bild kopiert den Prompt**
 
 ## Funktionen
 
-- **Galerie aus Kacheln** – einfach durchscrollen
-- **Klick auf eine Kachel kopiert den Prompt** sofort in die Zwischenablage
-- ✎-Symbol in der Kachel-Ecke: Prompt bearbeiten, Bild groß ansehen, herunterladen oder löschen
-- **Bilder hinzufügen** per Button, Drag & Drop oder <kbd>Strg</kbd>+<kbd>V</kbd>, auch mehrere auf einmal:
-  ein gemeinsamer Prompt für alle (z. B. alle Varianten eines Seedream-Durchlaufs), pro Bild optional ein eigener
-- **Automatische Verkleinerung beim Upload**, direkt im Browser, bevor gespeichert wird:
-  - längste Kante standardmäßig 1600 px, WebP mit Qualität 0.85 (einstellbar)
-  - zusätzlich ein kleines Vorschaubild, damit die Galerie schnell bleibt
-- **Suche** in den Prompts
-- **Export/Import** als JSON-Sicherung (inkl. Bilder)
+- Kacheln zum Durchscrollen; Klick = Prompt kopiert
+- ✎ in der Kachel-Ecke: Prompt ändern, Bild groß ansehen, in Drive öffnen, löschen
+- Bilder hinzufügen per Button, Drag & Drop oder <kbd>Strg</kbd>+<kbd>V</kbd>, auch mehrere auf einmal
+  (ein gemeinsamer Prompt für alle, pro Bild optional ein eigener)
+- **Automatische Verkleinerung im Browser vor dem Hochladen**: längste Kante 1600 px, WebP (einstellbar).
+  Aus einem 5–20 MB Original werden meist 150–400 KB.
+- Suche in den Prompts
+- Vorschaubilder werden im Browser zwischengespeichert, deshalb ist die Galerie nach dem ersten Laden schnell
 
-## Online-Einrichtung (kostenlos, privat)
+## Wer kann was sehen?
 
-Die App selbst ist nur eine Webseite (kostenlos über GitHub Pages). Bilder und Prompts liegen bei **Supabase** (kostenloser Tarif) –
-in einem **privaten** Speicher, auf den nur dein Login Zugriff hat.
+Die Web-App läuft mit **„Zugriff: Nur ich selbst“**. Nur wer mit *deinem* Google-Konto angemeldet ist, kann sie öffnen.
+Sheet und Drive-Ordner sind nicht freigegeben. Dieses GitHub-Repo enthält nur den Programmcode, keine Bilder und keine Prompts.
 
-### 1. Supabase-Projekt anlegen
-1. Auf [supabase.com](https://supabase.com) kostenlos registrieren → **New project**
-   (Region z. B. *Central EU (Frankfurt)*, Datenbank-Passwort notieren).
-2. Links **SQL Editor** → Inhalt von [`supabase/setup.sql`](supabase/setup.sql) einfügen → **Run**.
-   Das legt die Tabelle und den privaten Bild-Speicher samt Zugriffsregeln an.
+---
 
-### 2. Nur dich zulassen
-1. **Authentication → Sign In / Providers** → *Allow new users to sign up* **ausschalten**.
-   So kann sich niemand sonst ein Konto anlegen.
-2. **Authentication → Users → Add user → Create new user** → deine E-Mail + ein Passwort,
-   *Auto Confirm User* anhaken.
+## Einrichtung (ca. 5 Minuten, einmalig)
 
-### 3. App mit Supabase verbinden
-**Project Settings → API Keys** (bzw. **Data API**): *Project URL* und den *anon*/*publishable* Key in
-[`config.js`](config.js) eintragen. Beides darf öffentlich sein – ohne Login gibt die Datenbank nichts heraus.
-Den *service_role*/*secret* Key **niemals** eintragen.
+### 1. Sheet und Skript anlegen
+1. Neues Google Sheet anlegen (z. B. über [sheets.new](https://sheets.new)) und „Prompt Saver“ nennen.
+2. Im Sheet: **Erweiterungen → Apps Script**. Ein neuer Tab mit dem Skript-Editor öffnet sich.
+3. Links steht die Datei **`Code.gs`**. Ihren Inhalt komplett löschen und den Inhalt von
+   [`apps-script/Code.gs`](apps-script/Code.gs) einfügen.
+4. Links neben „Dateien“ auf **＋ → HTML** klicken und die Datei **`Index`** nennen (ohne „.html“).
+   Ihren Inhalt löschen und den Inhalt von [`apps-script/Index.html`](apps-script/Index.html) einfügen.
+5. Oben auf **💾 Speichern** klicken.
 
-### 4. Online stellen (GitHub Pages)
-Repo → **Settings → Pages** → *Deploy from a branch* → Branch `main`, Ordner `/ (root)` → Save.
-Nach ~1 Minute läuft die App unter `https://<benutzername>.github.io/Prompt-saver/`.
+> Tipp: Auf GitHub die Datei öffnen und oben rechts auf das **Kopieren-Symbol** („Copy raw file“) klicken.
 
-### Wer kann was sehen?
-| | öffentlich? |
-|---|---|
-| Programmcode (dieses Repo) | ja – enthält aber keine Bilder/Prompts |
-| Bilder & Prompts | **nein** – nur nach Login mit deinem Konto; Bilder nur über zeitlich begrenzte Links (24 h) |
+### 2. Einmal „einrichten“ ausführen
+1. Oben in der Funktionsauswahl **`einrichten`** auswählen und **▶ Ausführen** klicken.
+2. Google fragt nach Berechtigungen: **Berechtigungen prüfen** → dein Konto wählen.
+3. Es erscheint „Google hat diese App nicht überprüft“. Das ist bei eigenen Skripten normal.
+   → **Erweitert** → **Zu „Prompt Saver“ wechseln (unsicher)** → **Zulassen**.
+4. Unten im Protokoll steht „Fertig!“. Im Sheet gibt es jetzt das Blatt **„Prompts“**, in Drive den Ordner **„Prompt Saver Bilder“**.
 
-### Grenzen des kostenlosen Supabase-Tarifs
-- **1 GB Bildspeicher** → bei 1600 px WebP etwa **3 000–5 000 Bilder**
-  (mit 1280 px in den Einstellungen deutlich mehr)
-- Ein Projekt wird nach **7 Tagen ohne Nutzung pausiert**. Die Daten bleiben erhalten;
-  im Supabase-Dashboard auf *Restore project* klicken, dann geht es weiter.
-- Regelmäßig über ⋯ → *Alles exportieren* eine Sicherung ziehen schadet nie.
+### 3. Als Web-App bereitstellen
+1. Oben rechts **Bereitstellen → Neue Bereitstellung**.
+2. Beim Zahnrad ⚙ neben „Typ auswählen“ **Web-App** wählen.
+3. Einstellen:
+   - **Ausführen als:** Ich
+   - **Zugriff:** **Nur ich selbst**
+4. **Bereitstellen** → die angezeigte **Web-App-URL** kopieren (endet auf `/exec`).
+5. Die URL als **Lesezeichen** speichern. Auf dem Handy die URL im Browser öffnen →
+   Teilen-Menü → **„Zum Home-Bildschirm“**, dann ist sie wie eine App erreichbar.
 
-## Starten
+Fertig. 🎉
 
-Keine Installation nötig, nur ein lokaler Webserver (ES-Module laufen nicht über `file://`):
+---
 
-```bash
-python3 -m http.server 8000
-# dann http://localhost:8000 öffnen
-```
+## Gut zu wissen
 
-Oder kostenlos hosten über GitHub Pages / Netlify / Cloudflare Pages (einfach den Ordner deployen).
-
-## Wo liegen die Daten?
-
-Ist `config.js` ausgefüllt: online bei Supabase (siehe oben).
-Ist `config.js` leer: **nur lokal im Browser** (IndexedDB). Das heißt:
-- privat: nichts verlässt deinen Rechner, funktioniert offline, kostet nichts
-- die Daten sind aber an **diesen Browser auf diesem Gerät** gebunden → regelmäßig über ⋯ → „Alles exportieren“ sichern
+- **Prompts direkt im Sheet ändern** geht. In der App danach ⋯ → **Neu laden**.
+- **Löschen** am besten in der App (✎ → Löschen), dann werden auch die Bilddateien in den Papierkorb verschoben.
+  Wer nur die Zeile im Sheet löscht, lässt die Bilder in Drive liegen.
+- Das Blatt **„Prompts“** und die Spaltenreihenfolge bitte nicht umbenennen bzw. umsortieren.
+  Die Spalten „Bild-ID“ und „Vorschau-ID“ sind absichtlich ausgeblendet.
+- **Speicher:** Es zählt dein normaler Google-Speicher (15 GB kostenlos). Bei ~300 KB pro Bild sind das Zehntausende Bilder.
+- **Updates einspielen:** neuen Code in `Code.gs` / `Index` einfügen, speichern, dann
+  **Bereitstellen → Bereitstellungen verwalten → ✎ Bearbeiten → Version: Neue Version → Bereitstellen**.
+  Die URL bleibt gleich.
+- Oben in der App blendet Google den Hinweis „Diese Anwendung wurde von einem Google Apps Script-Nutzer erstellt“ ein.
+  Das ist normal und lässt sich nicht abschalten.
 
 ## Aufbau
 
 ```
-index.html      Oberfläche
-style.css       Styles
-js/app.js       Galerie, Kopieren, Suche, Upload, Dialoge
-js/image.js     Verkleinern (Canvas → WebP/JPEG)
-js/store.js     Speicher: lokal oder Supabase
-js/db.js        IndexedDB (lokaler Modus)
-config.js       Supabase-Zugangsdaten (leer = lokal)
-supabase/       SQL zum Einrichten von Supabase
-vendor/         supabase-js (gebündelt, kein CDN nötig)
+apps-script/Code.gs      Server-Teil: Sheet + Drive lesen/schreiben
+apps-script/Index.html   Oberfläche: Galerie, Kopieren, Suche, Upload mit Verkleinerung
 ```
